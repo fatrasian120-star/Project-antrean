@@ -1,0 +1,71 @@
+name: Render Short dari ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "preview = 12 gambar (±5 menit) | full = video 30 detik (±3 jam)"
+        type: choice
+        default: preview
+        options: [preview, full]
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Buka ZIP
+        run: |
+          ZIP=$(ls *.zip | head -1)
+          echo "ZIP: $ZIP"
+          mkdir build && unzip -q "$ZIP" -d build
+          DIR=$(dirname "$(find build -maxdepth 3 -name run.py | head -1)")
+          echo "Folder proyek: $DIR"
+          echo "DIR=$GITHUB_WORKSPACE/$DIR" >> "$GITHUB_ENV"
+          echo "CHROME=$GITHUB_WORKSPACE/$DIR/tools/chrome.sh" >> "$GITHUB_ENV"
+          # narasi satu file (opsional): taruh narasi.mp3 / narasi.wav di folder utama repo
+          for f in narasi.mp3 narasi.wav; do [ -f "$f" ] && cp "$f" "$DIR/short/audio/vo/$f" && echo "pakai $f"; done || true
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+
+      - name: Pasang alat
+        working-directory: ${{ env.DIR }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install numpy scipy pillow
+          npm --prefix web ci --no-audit --no-fund
+          chmod +x tools/chrome.sh
+
+      - name: Preview (gambar saja)
+        if: ${{ inputs.mode == 'preview' }}
+        working-directory: ${{ env.DIR }}
+        run: |
+          python3 run.py cartoon short/scene.js --stills 0.8,2.2,4.2,7.3,10.9,12.2,16.4,19,21.6,23.8,27.7,29.2
+          python3 short/contact.py
+
+      - name: Video penuh + SFX + mix
+        if: ${{ inputs.mode == 'full' }}
+        working-directory: ${{ env.DIR }}
+        run: |
+          python3 run.py cartoon short/scene.js --video
+          python3 short/audio/make_sfx.py
+          python3 short/audio/mix.py
+
+      - name: Kumpulkan hasil
+        run: |
+          mkdir hasil
+          cp "$DIR"/short/out/short-final.mp4 "$DIR"/short/out/scene.mp4 "$DIR"/short/out/contact.png hasil/ 2>/dev/null || true
+          cp "$DIR"/short/out/scene-*s.png hasil/ 2>/dev/null || true
+          ls -la hasil
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hasil-${{ inputs.mode }}
+          path: hasil/
+          if-no-files-found: warn
